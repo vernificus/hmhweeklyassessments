@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HMH SOL Search</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+
+    <!-- Added Firebase SDK (Compat version) -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+    <style>
+        /* Simple spinner */
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        .spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            border-left-color: #4f46e5; /* indigo-600 */
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+
+    <!-- Header -->
+    <header class="bg-gradient-to-r from-indigo-700 to-purple-600 text-white shadow-lg">
+        <div class="container mx-auto max-w-6xl p-8">
+            <h1 class="text-4xl font-extrabold tracking-tight">HMH SOL Search</h1>
+            <p class="mt-2 text-indigo-200 text-lg">A modern search tool for Virginia teachers.</p>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container mx-auto max-w-5xl p-6">
+        <!-- Search Bar -->
+        <div class="mb-8 relative">
+            <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                <svg class="h-6 w-6 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                </svg>
+            </div>
+            <input type="text" id="searchInput" placeholder="Search SOL, skill, story, or module (e.g., 5.RI.1.B, Module 2, g4m1w3)..." class="w-full p-4 pl-12 border border-gray-300 rounded-full shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-lg bg-white">
+        </div>
+
+        <!-- Grade Filter Buttons -->
+        <div id="gradeFilterContainer" class="mb-8 flex flex-wrap justify-center gap-3">
+            <!-- Grade filter buttons will be dynamically added here -->
+        </div>
+
+        <!-- Loading State -->
+        <div id="loadingState" class="text-center py-10">
+            <div class="spinner mx-auto mb-4"></div>
+            <p id="loadingText" class="text-lg text-gray-700">Loading & Authenticating...</p>
+        </div>
+
+        <!-- Setup Button Container -->
+        <div id="setupButtonContainer" class="hidden text-center py-10">
+            <!-- Initialize buttons will be dynamically added here -->
+        </div>
+
+        <!-- Results Container -->
+        <div id="resultsContainer" class="space-y-6">
+            <!-- Results will be injected here by JavaScript -->
+        </div>
+
+        <!-- No Results Message -->
+        <div id="noResults" class="hidden text-center py-10">
+            <p class="text-lg text-gray-700">No results found for your search.</p>
+        </div>
+    </main>
+
+    <footer class="text-center p-6 text-gray-500 text-sm mt-10">
+        <p>App initialized for User ID: <span id="userId" class="font-mono">...</span></p>
+    </footer>
+
+    <script>
+        // --- Firebase Config and App ID ---
+        // !!! CRITICAL !!!
+        // YOU MUST REPLACE THIS with your own project's firebaseConfig object
+        // from the Firebase Console (Project Settings > General > Your apps)
+        const firebaseConfig = {
+           apiKey: "AIzaSyBNw_CvncHUlgolne3Rpbv8slw1XP-FTGQ",
+  authDomain: "hmh-sol-search-rrd.firebaseapp.com",
+  projectId: "hmh-sol-search-rrd",
+  storageBucket: "hmh-sol-search-rrd.firebasestorage.app",
+  messagingSenderId: "667619562774",
+  appId: "1:667619562774:web:d9b9056be43df8816cec37",
+  measurementId: "G-MRV457S71F"
+        };
+
+        const appId = 'sol-search-app';
+        const initialAuthToken = null;
+
+        // --- App State ---
+        let db;
+        let auth;
+        let currentUserId;
+        let masterData = [];
+        let activeGradeFilter = 'all';
+
+        // Base path for our data collection
+        const FIRESTORE_BASE_PATH = `artifacts/${appId}/public/data/sol-data-store`;
+
+        // --- DOM Elements ---
+        const searchInput = document.getElementById('searchInput');
+        const resultsContainer = document.getElementById('resultsContainer');
+        const noResults = document.getElementById('noResults');
+        const loadingState = document.getElementById('loadingState');
+        const loadingText = document.getElementById('loadingText');
+        const setupButtonContainer = document.getElementById('setupButtonContainer');
+        const userIdElement = document.getElementById('userId');
+
+        // --- Data ---
+        const allData_K = [{"id":"gKm1w1","grade":"K","module":1,"week":1,"story":"Move!","reading":[{"item":"1","answer":"A","skill":"M1W1: Comprehension: Characters and Setting","sol":"K.C.2.D"},{"item":"2","answer":"B","skill":"M1W1: Comprehension: Characters and Setting","sol":"K.C.2.D"},{"item":"3","answer":"C","skill":"M1W1: Comprehension: Characters and Setting","sol":"K.C.2.D"}],"writing":[{"item":"1","answer":"B","skill":"M1W1: Foundational Skills: Letter Naming","sol":"K.FFR.3.A"},{"item":"2","answer":"A","skill":"M1W1: Foundational Skills: Letter Naming","sol":"K.FFR.3.A"},{"item":"3","answer":"C","skill":"M1W1: Foundational Skills: Letter Naming","sol":"K.FFR.3.A"},{"item":"4","answer":"A","skill":"M1W1: Foundational Skills: Letter Naming","sol":"K.FFR.3.A"}]},{"id":"gKm1w2","grade":"K","module":1,"week":2,"story":"What About Bear?","reading":[{"item":"1","answer":"A","skill":"M1W2: Comprehension: Plot","sol":"K.C.2.D"},{"item":"2","answer":"B","skill":"M1W2: Comprehension: Plot","sol":"K.C.2.D"},{"item":"3","answer":"C","skill":"M1W2: Comprehension: Plot","sol":"K.C.2.D"}],"writing":[{"item":"1","answer":"A","skill":"M1W2: Foundational Skills: Letter Naming","sol":"K.FFR.3.A"},{"item":"2","answer":"C","skill":"M1W2: Foundational Skills: Letter Naming","sol":"K.FFR.3.A"},{"item":"3","answer":"B","skill":"M1W2: Foundational Skills: Letter Naming","sol":"K.FFR.3.A"},{"item":"4","answer":"C","skill":"M1W2: Foundational Skills: Letter Naming","sol":"K.FFR.3.A"}]}];
+        const allData_G1 = [{"id":"g1m1w1","grade":1,"module":1,"week":1,"story":"What About Bear?","reading":[{"item":"1","answer":"C","skill":"M1W1: Comprehension: Story Structure","sol":"1.RL.1.A"},{"item":"2","answer":"B","skill":"M1W1: Generative Vocabulary: Words About Feelings","sol":"1.RV.1.H"},{"item":"3","answer":"A","skill":"M1W1: Comprehension: Story Structure","sol":"1.RL.1.A"},{"item":"4","answer":"A","skill":"M1W1: Comprehension: Author's Purpose","sol":"1.RL.1.A"},{"item":"5","answer":"B","skill":"M1W1: Vocabulary Strategy: Classify and Categorize","sol":"1.RV.1.C"},{"item":"6","answer":"C","skill":"M1W1: Comprehension: Author's Purpose","sol":"1.RI.1.A"}],"writing":[{"item":"1","answer":"A","skill":"M1W1: Grammar: Common Nouns: People and Animals","sol":"1.LU.1.B"},{"item":"2","answer":"C","skill":"M1W1: Grammar: Common Nouns: People and Animals","sol":"1.LU.1.B"}]}];
+        const allData_G2 = [{"id":"m1w1","grade":2,"module":1,"week":1,"story":"Clark the Shark (Assessment passage about an inuksuk)","reading":[{"item":"1","answer":"D","skill":"M1W1: Comprehension: Setting","sol":"2.RL.1.C"},{"item":"2","answer":"C","skill":"M1W1: Comprehension: Setting","sol":"2.RL.1.C"},{"item":"3","answer":"B","skill":"M1W1: Generative Vocabulary: Action Words","sol":"2.RV.1.G"},{"item":"4","answer":"D","skill":"M1W1: Comprehension: Central Idea","sol":"2.RI.1.A"},{"item":"5","answer":"See rubric","skill":"M1W1: Comprehension: Central Idea","sol":"2.RI.1.A"},{"item":"6","answer":"C","skill":"M1W1: Vocabulary Strategy: Antonyms","sol":"2.RV.1.E"}],"writing":[{"item":"1","answer":"B","skill":"M1W1: Grammar: Subjects and Predicates","sol":"2.LU.1.A"},{"item":"2","answer":"A","skill":"M1W1: Grammar: Subjects and Predicates","sol":"2.LU.1.A"},{"item":"3","answer":"D","skill":"M1W1: Grammar: Subjects and Predicates","sol":"2.LU.1.A"}]}];
+        const allData_G3 = [];
+        const allData_G4 = [{"id":"g4m1w1","grade":4,"module":1,"week":1,"story":"The Secret of the Invisibility Spell","reading":[{"item":"1","answer":"A","skill":"M1W1: Comprehension: Figurative Language","sol":"4.RL.2.A"},{"item":"2","answer":"See rubric","skill":"M1W1: Comprehension: Author's Purpose","sol":"4.RL.1.A"},{"item":"3","answer":"C","skill":"M1W1: Comprehension: Figurative Language","sol":"4.RV.1.A"},{"item":"4","answer":"C","skill":"M1W1: Vocabulary Strategy: Context Clues","sol":"4.RV.1.H"},{"item":"5","answer":"B","skill":"M1W1: Comprehension: Text and Graphic Features","sol":"4.RL.2.B"},{"item":"6","answer":"B","skill":"M1W1: Comprehension: Text and Graphic Features","sol":"4.RL.2.B"},{"item":"7","answer":"D","skill":"M1W1: Generative Vocabulary: Prefixes un-, in-, im-, re-","sol":"4.RV.1.E"}],"writing":[{"item":"1","answer":"B","skill":"M1W1: Grammar: Parts of a Sentence","sol":"4.W.3.B"},{"item":"2","answer":"C","skill":"M1W1: Grammar: Parts of a Sentence","sol":"4.W.3.B"},{"item":"3","answer":"A","skill":"M1W1: Grammar: Parts of a Sentence","sol":"4.W.3.B"}]}];
+        const allData_G5 = [{"id":"g5m1w1","grade":5,"module":1,"week":1,"story":"The Fast and the Furriest (Assessment: Why Whales Have Bumps)","reading":[{"item":"1","answer":"D","skill":"M1W1: Comprehension: Point of View","sol":"5.RL.3.B"},{"item":"2","answer":"B","skill":"M1W1: Generative Vocabulary: Prefixes ex-, e-","sol":"5.RV.1.C"},{"item":"3","answer":"A","skill":"M1W1: Comprehension: Author's Purpose","sol":"5.DSR.C"},{"item":"4","answer":"C","skill":"M1W1: Comprehension: Author's Purpose","sol":"5.DSR.C"},{"item":"5","answer":"See rubric","skill":"M1W1: Comprehension: Theme","sol":"5.RL.1.A"},{"item":"6","answer":"D","skill":"M1W1: Comprehension: Theme","sol":"5.RL.1.A"},{"item":"7","answer":"A","skill":"M1W1: Vocabulary Strategy: Context Clues","sol":"5.RV.1.1"}],"writing":[{"item":"1","answer":"B","skill":"M1W1: Grammar: Complete Sentences","sol":"5.LU.1"},{"item":"2","answer":"C","skill":"M1W1: Grammar: Complete Sentences","sol":"5.LU.1"},{"item":"3","answer":"D","skill":"M1W1: Grammar: Complete Sentences","sol":"5.W.3.B"}]}];
+
+        const gradeConfigurations = [
+            { id: 'grade-K', name: 'Grade K', data: allData_K, initialized: false },
+            { id: 'grade-1', name: 'Grade 1', data: allData_G1, initialized: false },
+            { id: 'grade-2', name: 'Grade 2', data: allData_G2, initialized: false },
+            { id: 'grade-3', name: 'Grade 3', data: allData_G3, initialized: false },
+            { id: 'grade-4', name: 'Grade 4', data: allData_G4, initialized: false },
+            { id: 'grade-5', name: 'Grade 5', data: allData_G5, initialized: false },
+        ];
+
+
+        /**
+         * Highlights occurrences of a query within a text string.
+         * @param {string} text - The text to search within.
+         * @param {string} query - The search query to highlight.
+         * @returns {string} - The text with matches wrapped in <mark> tags.
+         */
+        function highlightText(text, query) {
+            if (!query || !text) {
+                return text;
+            }
+            // Escape special characters in query for regex
+            const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const regex = new RegExp(escapedQuery, 'gi');
+            return text.replace(regex, (match) => `<mark>${match}</mark>`);
+        }
+
+        // --- App Logic ---
+        function initFirebase() {
+            try {
+                firebase.initializeApp(firebaseConfig);
+                db = firebase.firestore();
+                auth = firebase.auth();
+                setupAuthListener();
+            } catch (error) {
+                console.error("Error initializing Firebase:", error);
+                loadingText.textContent = `Error initializing Firebase: ${error.message}.`;
+            }
+        }
+
+        function setupAuthListener() {
+            auth.onAuthStateChanged(async (user) => {
+                if (user) {
+                    currentUserId = user.uid;
+                    userIdElement.textContent = currentUserId;
+                    loadingText.textContent = "Loading Data...";
+                    await checkAndFetchAllData();
+                } else {
+                    await signIn();
+                }
+            });
+        }
+
+        async function signIn() {
+            try {
+                if (initialAuthToken) {
+                    await auth.signInWithCustomToken(initialAuthToken);
+                } else {
+                    await auth.signInAnonymously();
+                }
+            } catch (error) {
+                console.error("Error signing in:", error);
+                loadingText.textContent = "Error authenticating.";
+            }
+        }
+
+        async function checkAndFetchAllData() {
+            loadingState.classList.remove('hidden');
+            setupButtonContainer.innerHTML = '';
+            let allFetchedData = [];
+
+            try {
+                const snapshot = await db.collection(FIRESTORE_BASE_PATH).get();
+                let initializedGradeIds = [];
+                snapshot.forEach(doc => {
+                    initializedGradeIds.push(doc.id);
+                    const gradeData = doc.data()?.weeks;
+                    if (Array.isArray(gradeData)) {
+                        allFetchedData.push(...gradeData);
+                    }
+                });
+
+                masterData = allFetchedData;
+                handleSearch();
+                renderGradeFilterButtons();
+                loadingState.classList.add('hidden');
+
+                let showedAButton = false;
+                for (const gradeConfig of gradeConfigurations) {
+                    if (initializedGradeIds.includes(gradeConfig.id)) {
+                        gradeConfig.initialized = true;
+                    } else if (gradeConfig.data.length > 0) {
+                        showInitializeButton(gradeConfig);
+                        showedAButton = true;
+                    }
+                }
+
+                if (showedAButton) {
+                    setupButtonContainer.classList.remove('hidden');
+                }
+            } catch (error) {
+                console.error("Error fetching data:", error);
+                loadingText.textContent = "Error fetching data.";
+            }
+        }
+
+        function showInitializeButton(gradeConfig) {
+            const p = document.createElement('p');
+            p.textContent = `${gradeConfig.name} data not initialized.`;
+            const button = document.createElement('button');
+            button.className = "bg-green-600 text-white font-bold py-3 px-6 rounded-lg";
+            button.textContent = `Initialize ${gradeConfig.name} Data`;
+            button.onclick = () => initializeDatabase(gradeConfig);
+            setupButtonContainer.appendChild(p);
+            setupButtonContainer.appendChild(button);
+        }
+
+        async function initializeDatabase(gradeConfig) {
+            loadingState.classList.remove('hidden');
+            loadingText.textContent = `Initializing ${gradeConfig.name}...`;
+            setupButtonContainer.classList.add('hidden');
+            try {
+                await db.doc(`${FIRESTORE_BASE_PATH}/${gradeConfig.id}`).set({ weeks: gradeConfig.data });
+                await checkAndFetchAllData();
+            } catch (error) {
+                console.error(`Error initializing database for ${gradeConfig.id}:`, error);
+                loadingText.textContent = "Error initializing database.";
+                setupButtonContainer.classList.remove('hidden');
+            }
+        }
+
+        function renderData(data, query) {
+            resultsContainer.innerHTML = '';
+            noResults.classList.toggle('hidden', data.length > 0 || searchInput.value.trim() === "");
+
+            const groupedByGrade = data.reduce((acc, week) => {
+                const grade = week.grade || 'Other';
+                if (!acc[grade]) acc[grade] = [];
+                acc[grade].push(week);
+                return acc;
+            }, {});
+
+            const sortedGrades = Object.keys(groupedByGrade).sort((a, b) => a - b);
+
+            let allHtml = '';
+            for (const grade of sortedGrades) {
+                allHtml += `<h2 class="text-2xl font-bold text-indigo-700 mb-4 border-b-2 pb-2">Grade ${grade}</h2>`;
+                const weeksInGrade = groupedByGrade[grade].sort((a, b) => a.module - b.module || a.week - b.week);
+
+                for (const week of weeksInGrade) {
+                    allHtml += `
+                        <div class="bg-white rounded-lg shadow-md overflow-hidden mb-6">
+                            <div class="p-4 bg-gray-50 border-b">
+                                <h3 class="text-xl font-bold">${`Module ${week.module}, Week ${week.week}`}</h3>
+                                <p class="text-md text-gray-600">${highlightText(week.story, query)}</p>
+                            </div>
+                            <div class="p-4">
+                                ${renderTable('Reading', week.reading, query)}
+                                ${renderTable('Writing', week.writing, query)}
+                            </div>
+                        </div>
+                    `;
+                }
+            }
+            resultsContainer.innerHTML = allHtml;
+        }
+
+        function renderTable(title, items, query) {
+            if (!items || items.length === 0) return '';
+            return `
+                <h4 class="text-lg font-semibold mb-2">${title}</h4>
+                <table class="min-w-full divide-y divide-gray-200 mb-4">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-4 py-2 text-left text-xs font-medium uppercase">Skill</th>
+                            <th class="px-4 py-2 text-left text-xs font-medium uppercase">SOL</th>
+                            <th class="px-4 py-2 text-left text-xs font-medium uppercase">Item #</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y">
+                        ${items.map(item => `
+                            <tr>
+                                <td class="px-4 py-2">${highlightText(item.skill.split(': ').pop(), query)}</td>
+                                <td class="px-4 py-2 font-mono">${highlightText(item.sol, query)}</td>
+                                <td class="px-4 py-2">${item.item}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+        }
+
+        function renderGradeFilterButtons() {
+            const container = document.getElementById('gradeFilterContainer');
+            container.innerHTML = '';
+            const uniqueGrades = [...new Set(masterData.map(item => item.grade))].filter(g => g).sort((a, b) => (a === 'K' ? -1 : b === 'K' ? 1 : a - b));
+
+            ['all', ...uniqueGrades].forEach(grade => {
+                const gradeConfig = gradeConfigurations.find(g => g.data.some(d => d.grade.toString() === grade.toString()));
+                const button = document.createElement('button');
+                button.className = `grade-filter-button font-bold py-2 px-6 rounded-full shadow-sm transition-transform transform hover:scale-105 ${
+                    grade === 'all' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 border'
+                }`;
+                button.textContent = grade === 'all' ? 'All Grades' : gradeConfig?.name || `Grade ${grade}`;
+                button.dataset.grade = grade;
+                container.appendChild(button);
+            });
+            container.addEventListener('click', handleGradeFilter);
+        }
+
+        function handleGradeFilter(event) {
+            if (!event.target.matches('.grade-filter-button')) return;
+            activeGradeFilter = event.target.dataset.grade;
+            document.querySelectorAll('.grade-filter-button').forEach(button => {
+                const isSelected = button.dataset.grade === activeGradeFilter;
+                button.classList.toggle('bg-indigo-600', isSelected);
+                button.classList.toggle('text-white', isSelected);
+                button.classList.toggle('bg-white', !isSelected);
+                button.classList.toggle('text-gray-700', !isSelected);
+            });
+            handleSearch();
+        }
+
+        function handleSearch() {
+            const query = searchInput.value.toLowerCase().trim();
+            let dataToSearch = activeGradeFilter === 'all' ? masterData : masterData.filter(week => week.grade.toString() === activeGradeFilter);
+
+            if (!query) {
+                renderData(dataToSearch, "");
+                return;
+            }
+
+            // Normalized query for codes (SOLs, week IDs)
+            const normalizedQuery = query.replace(/\s+|\./g, '');
+
+            const filteredData = dataToSearch.filter(week => {
+                // Create a single string of all content for this week for natural language search
+                const weekContentForNL = [
+                    week.story,
+                    `module ${week.module}`,
+                    ...week.reading.map(r => r.skill),
+                    ...week.writing.map(w => w.skill)
+                ].join(' ').toLowerCase();
+
+                // Create a single string of all code-like content
+                const weekContentForCode = [
+                    `g${week.grade}m${week.module}w${week.week}`,
+                    ...week.reading.map(r => r.sol),
+                    ...week.writing.map(w => w.sol)
+                ].join(' ').toLowerCase().replace(/\s+|\./g, '');
+
+                // Match natural language query against NL content
+                const naturalLanguageMatch = weekContentForNL.includes(query);
+
+                // Match normalized query against code content
+                const codeMatch = weekContentForCode.includes(normalizedQuery);
+
+                return naturalLanguageMatch || codeMatch;
+            });
+
+            renderData(filteredData, query);
+        }
+
+        // --- Event Listeners ---
+        searchInput.addEventListener('input', handleSearch);
+
+        // --- Start the App ---
+        initFirebase();
+    </script>
+</body>
+</html>
